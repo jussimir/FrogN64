@@ -1,0 +1,3 @@
+title = "FrogN64 Rust"
+xmb_icon_png = "../../Source/SysPSP/Resources/frogn64/icon0.png"
+xmb_background_png = "../../Source/SysPSP/Resources/frogn64/pic1.png"

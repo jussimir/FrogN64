@@ -1,0 +1,6 @@
+[package]
+name = "frogn64-core"
+version = "0.2.0"
+edition = "2024"
+publish = false
+license = "GPL-2.0-or-later"

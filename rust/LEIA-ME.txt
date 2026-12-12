@@ -1,0 +1,43 @@
+FrogN64 Rust 0.2.0 | Teste no PSP
+
+Use um PSP com suporte a homebrew. O pacote inclui dois programas originais
+de diagnóstico. Esta versão ainda não executa jogos comerciais, gráficos 3D
+ou áudio. Não é preciso copiar jogos, BIOS, SDKs ou plugins para o aparelho.
+
+Instalação
+1. Descompacte o ZIP no Mac. Se já existir a pasta FrogN64Rust no cartão,
+   preserve uma cópia dela, incluindo os relatórios de testes anteriores.
+2. Copie a pasta FrogN64Rust inteira para o diretório PSP/GAME do cartão.
+   Verifique se PSP/GAME/FrogN64Rust/EBOOT.PBP existe. A instalação antiga
+   em PSP/GAME/FrogN64 é independente.
+3. Ejete o cartão no Mac ou encerre o modo USB do PSP de forma normal.
+   Abra FrogN64 Rust em Jogo, Memory Stick.
+
+Teste automático
+4. No menu verde, aperte o gatilho direito R uma vez. Aguarde a tela de
+   resultado. O sapo se move sozinho durante o teste e volta ao centro.
+5. Confira PASS nas duas linhas de RAM e "Report saved to frog-test.txt".
+   Os tempos exibidos são microssegundos por atualização, não FPS. O teste
+   usa o clock atual. Não altera o clock nem o volume do aparelho.
+6. Fotografe a tela ou copie frog-test.txt para o Mac após sair. O arquivo
+   fica ao lado do EBOOT e é substituído no próximo autoteste. RUNNING
+   significa que o teste não chegou ao fim. FAIL aponta o item que falhou.
+   Se houver travamento, registre a última tela e a etapa em que ocorreu.
+   Volte com círculo.
+
+Teste manual
+7. Abra Load game e selecione Frog Pond.z64 com X. Mova o sapo nas quatro
+   direções, inclusive em diagonal, até as bordas. Observe se deixa rastros.
+8. Aperte SELECT para pausar. Círculo retoma na mesma posição. Restart game
+   deve restaurar o centro. Return to main menu retorna ao menu verde.
+9. Em Recent games, confirme que o jogo aparece uma só vez. Repita o teste
+   com 8 MiB e Stretch em Emulator settings. Mantenha Direct para Frog Pond.
+10. Saia por Exit to XMB. Informe o modelo do PSP, versão do firmware,
+    clock exibido, comportamento dos botões e falhas de imagem. Envie
+    frog-test.txt e, se ocorrer uma falha de execução, frog-error.txt.
+
+O atalho Frog Pond demo usa sempre Direct. O modo Cartridge IPL3 é opcional
+para outros homebrews que tenham código de inicialização no cartucho.
+O autoteste usa Tests/Hardware.z64 para conferir IPL3, PI, COP1, DMA do SP,
+TLB e o fim da memória de 4 ou 8 MiB. Esse arquivo não é um jogo e não
+precisa ser aberto pelo navegador.

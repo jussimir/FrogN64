@@ -1,5 +1,20 @@
 # FrogN64
 
+## Reescrita em Rust para PSP
+
+O [FrogN64 Rust 0.2.0](rust/README.md) mantém o visual do menu e inclui um autoteste e a demonstração interativa **Frog Pond**. A versão experimental ainda não roda jogos comerciais.
+
+[![Frog Pond no PPSSPP](docs/images/rust/pond.png)](rust/README.md)
+
+```sh
+./scripts/psp-rust.sh
+python3 -B tests/headless/test_psp_run.py -q
+```
+
+A build é local e offline no Mac. Descompacte `dist/FrogN64Rust-PSP.zip` e copie a pasta `FrogN64Rust` para `PSP/GAME/` no cartão. No menu verde, aperte **R**. Espere **PASS** em 4 e 8 MiB e guarde o arquivo `frog-test.txt` ao lado do EBOOT. Consulte o [roteiro de teste](rust/LEIA-ME.txt) e a [verificação do relatório](rust/README.md#conferir-o-relatório-no-mac).
+
+## Versão anterior em C++ para comparação
+
 Emulador de Nintendo 64 para PSP, baseado no núcleo atual do
 [DaedalusX64](https://github.com/DaedalusX64/daedalus), com interface adaptada do
 [FrogGBA](https://github.com/tzubertowski/FrogGBA).

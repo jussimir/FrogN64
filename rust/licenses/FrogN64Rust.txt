@@ -1,0 +1,19 @@
+FrogN64 Rust 0.2
+Copyright (C) 2026 FrogN64 contributors
+SPDX-License-Identifier: GPL-2.0-or-later
+
+This build includes the Rust interpreter and the Frog Pond direct-boot
+diagnostic cartridge from rust/core, the hardware test from rust/diagnostic,
+and the PSP frontend from rust/psp.
+The XMB imagery and the green menu design come from FrogN64. The layout,
+navigation and colors are adapted from FrogGBA by tzubertowski (Prosty)
+and contributors. See FrogGBA.txt for the upstream notice.
+
+Reference: https://github.com/tzubertowski/FrogGBA
+Revision: 9d75721fe8e3df23db4148f49e92df2bafe6dd1a
+File: source/src/gui.c
+Original notices: Copyright (C) 2006 Exophase, (C) 2007 takka.
+Copyright (C) 2024 FrogGBA Project Contributors.
+
+The Rust build uses firmware fonts at runtime. It includes no firmware,
+commercial games or Nintendo boot code. See COPYING.txt and Rust-deps.txt.

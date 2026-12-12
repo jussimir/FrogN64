@@ -31,3 +31,4 @@ Source/tmp
 .vscode/
 
 __pycache__/
+/rust/**/target/

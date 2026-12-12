@@ -1,5 +1,50 @@
 # Testar este fork no PSP real
 
+## FrogN64 Rust
+
+Se `dist/psplink/rust-hw-01/session.json` já existir e a sessão ainda não
+tiver sido iniciada, pule a preparação e use `start` com a mesma tag.
+Para uma nova build, gere o pacote com `./scripts/psp-rust.sh` e escolha uma
+tag inédita nos dois comandos. A preparação funciona sem PSP, servidor USB,
+trava ou checkout vizinho.
+
+```sh
+python3 -B Tools/psp_run.py prepare --rust --self-test --tag rust-hw-01
+```
+
+O comando extrai `dist/FrogN64Rust-PSP.zip` em `dist/psplink/rust-hw-01/game/`,
+confere o PRX do EBOOT, compara as seções carregadas e o ponto de entrada
+com o ELF local e grava os hashes em `session.json`. Apenas a cópia isolada
+recebe `frog-selftest.flag`.
+
+Com o PSPLink livre e o USBHostFS ativo, use a mesma tag e a raiz servida
+pelo servidor. O controlador verifica a cópia, adquire a trava compartilhada
+e carrega o PRX no aparelho.
+
+```sh
+python3 -B Tools/psp_run.py start --rust --self-test --tag rust-hw-01 \
+  --host-root ../pessoal-nfsu2-psp/reports/host0-root
+```
+
+Aguarde o resumo por até 90 segundos antes de pressionar **O**. O controlador
+aguarda o arquivo local sem consultar o shell do PSP durante o teste. Confere
+a versão e o identificador da build congelada, as duas fases de RAM, as
+assinaturas dos quadros, as contagens de instruções e os tempos. A pasta da
+sessão guarda os logs, o relatório `frog-test.txt`, o resumo `self-test.json`
+e a captura da tela de resultado. Se o teste não terminar, confira o arquivo
+parcial em `game/frog-test.txt`. O estado `RUNNING` indica teste incompleto.
+
+Ao terminar, execute `python3 -B Tools/psp_run.py stop` para liberar a trava,
+inclusive após uma falha de teste. Para abrir só o menu, escolha outra tag
+e omita `--self-test` nas duas etapas. O próprio `start --rust` também faz
+a preparação se a tag for nova.
+
+Para verificar um relatório copiado do cartão sem PSPLink, use o ZIP da
+mesma build em `dist/` e execute na raiz do projeto
+`python3 -B Tools/psp_run.py verify-report caminho/para/frog-test.txt`.
+
+## Versão anterior e comandos compartilhados
+
 O controlador `Tools/psp_run.py` usa o servidor `usbhostfs_pc` já aberto neste
 Mac e a trava compartilhada com o projeto `pessoal-nfsu2-psp`. Por padrão,
 reutiliza o SDK e o controlador de trava desse checkout irmão. Outro local

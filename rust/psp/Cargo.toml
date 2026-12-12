@@ -1,0 +1,16 @@
+[package]
+name = "frogn64-psp"
+version = "0.2.0"
+edition = "2024"
+publish = false
+license = "GPL-2.0-or-later"
+
+[dependencies]
+frogn64-core = { path = "../core" }
+psp = { git = "https://github.com/AndrewAltimit/rust-psp", rev = "e4cc06f6fa50fa45dc3ae8b332e8a2b67625f588" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
