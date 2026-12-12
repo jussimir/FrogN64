@@ -62,7 +62,7 @@ cp copying.txt "$out/licenses/COPYING.txt"
 cp Data/licenses/FrogGBA.txt rust/licenses/FrogN64Rust.txt rust/licenses/Rust-deps.txt "$out/licenses/"
 revision="$(git rev-parse HEAD)"
 {
-    printf 'FrogN64 Rust 0.2.0\nRevision: %s\nSource-SHA256: %s\n' "$revision" "$FROGN64_BUILD"
+    printf 'FrogN64 Rust 0.3.0\nRevision: %s\nSource-SHA256: %s\n' "$revision" "$FROGN64_BUILD"
     echo "Revision identifies the base commit. Source-SHA256 identifies the local inputs."
     rustc +nightly-2026-04-13 --version
     (cd "$out" && shasum -a 256 EBOOT.PBP 'Roms/Frog Pond.z64' Tests/Hardware.z64)

@@ -200,6 +200,7 @@ fn vi_interrupts_and_control_flow_are_independent_of_budget_partitioning() {
             left -= n;
         }
         let cpu = m.cpu();
+        assert_eq!(m.vi_fields(), 1);
         (
             cpu.pc(),
             cpu.in_delay_slot(),

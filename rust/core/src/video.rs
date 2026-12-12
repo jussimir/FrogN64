@@ -3,6 +3,7 @@
 pub(crate) struct Video {
     pub regs: [u32; 14],
     cycles: u32,
+    pub fields: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -14,11 +15,17 @@ pub struct Frame<'a> {
 }
 
 impl Video {
+    #[inline]
+    pub fn until_scanline(&self) -> u32 {
+        5964 - self.cycles
+    }
+
     /// Approximation for non-interlaced output. A scanline advances CURRENT by
     /// two half-lines. Use guest cycles, independent of the host render cadence.
     #[inline]
-    pub fn tick(&mut self) -> bool {
-        self.cycles += 1;
+    pub fn advance(&mut self, steps: u32) -> bool {
+        debug_assert!(steps <= self.until_scanline());
+        self.cycles += steps;
         // Nominal NTSC timing at one CPU cycle per retired instruction.
         if self.cycles < 5964 {
             return false;
@@ -29,11 +36,22 @@ impl Video {
             return false;
         }
         let line = self.regs[4] + 2;
-        self.regs[4] = if line >= half_lines { 0 } else { line };
+        self.regs[4] = if line >= half_lines {
+            self.fields = self.fields.wrapping_add(1);
+            0
+        } else {
+            line
+        };
         self.regs[4] == (self.regs[3] & 0x3ff)
     }
 
     pub fn frame<'a>(&self, ram: &'a [u8]) -> Option<Frame<'a>> {
+        // With an active scan clock, equal H_START and H_END blank the VI.
+        // A flat framebuffer without programmed sync timings is still supported.
+        let h = self.regs[9];
+        if self.regs[6] & 0x3ff >= 2 && (h >> 16) & 0x3ff >= h & 0x3ff {
+            return None;
+        }
         let bytes = match self.regs[0] & 3 {
             2 => 2,
             3 => 4,
@@ -138,6 +156,22 @@ impl Frame<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn horizontal_blanking_hides_ram_without_stopping_the_vertical_scan() {
+        let mut vi = Video::default();
+        vi.regs[0] = 2;
+        vi.regs[2] = 4;
+        vi.regs[6] = 2;
+        let data = [0xff; 24];
+        assert!(vi.frame(&data).is_none());
+        assert!(vi.advance(5964));
+        assert_eq!(vi.fields, 1);
+        vi.regs[9] = 0x006c_02ec;
+        assert!(vi.frame(&data).is_some());
+        vi.regs[9] = 0x006c_006c;
+        assert!(vi.frame(&data).is_none());
+    }
 
     #[test]
     fn scanline_equals_pixel_for_every_rgba5551_value() {

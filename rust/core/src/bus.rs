@@ -1,16 +1,17 @@
-use crate::{Fault, Source, cart::Cartridge, si, sp, tlb::Tlb, video::Video};
+use crate::{Fault, Source, ai, cart::Cartridge, rsp, si, sp, tlb::Tlb, video::Video};
 
 const ROM: u32 = 0x1000_0000;
 const SP: u32 = 0x0400_0000;
 const VI: u32 = 0x0440_0000;
-const AI_STATUS: u32 = 0x0450_000c;
 const PI: u32 = 0x0460_0000;
 const RI: u32 = 0x0470_0000;
+const DD_ASIC_STATUS: u32 = 0x0500_0508;
 
 pub(crate) struct Bus<'a, S> {
     pub ram: &'a mut [u8],
     pub cart: Cartridge<S>,
     pub video: Video,
+    pub audio: ai::Audio,
     pub serial: si::Serial,
     pub tlb: Tlb,
     sp: [u8; 8192],
@@ -40,6 +41,7 @@ impl<'a, S: Source> Bus<'a, S> {
             ram,
             cart,
             video: Video::default(),
+            audio: ai::Audio::default(),
             sp: [0; 8192],
             sp_regs: sp::Registers::default(),
             // RAM is pre-initialized. RI_SELECT reports a configured RDRAM
@@ -65,11 +67,31 @@ impl<'a, S: Source> Bus<'a, S> {
         &self.sp[..4096]
     }
 
+    pub fn rsp_stats(&self) -> rsp::RspStats {
+        self.sp_regs.hle.stats()
+    }
+
     #[inline]
-    pub fn tick(&mut self) {
-        if self.video.tick() {
+    pub fn advance(&mut self, steps: u32) {
+        self.audio.advance(steps, &mut self.interrupts);
+        if self.video.advance(steps) {
             self.interrupts |= 8;
         }
+    }
+
+    /// Peek only at RAM, never at a device or a cartridge. Both words must
+    /// share a page so that the pair has one translation and no MMIO effects.
+    pub fn is_idle_pair(&self, addr: u32) -> bool {
+        if addr & 0xfff > 0xff8 {
+            return false;
+        }
+        let Ok(p) = self.physical(addr, 4, false) else {
+            return false;
+        };
+        // beq zero,zero,-1 / nop
+        self.ram
+            .get(p as usize..)
+            .is_some_and(|tail| tail.starts_with(&[0x10, 0, 0xff, 0xff, 0, 0, 0, 0]))
     }
 
     pub fn irq(&self) -> bool {
@@ -113,16 +135,19 @@ impl<'a, S: Source> Bus<'a, S> {
         } else if N == 4 {
             let word = match p {
                 sp::MEM_ADDR..=sp::SEMAPHORE | sp::PC => self.sp_regs.read(p),
+                rsp::DP_START..=rsp::DP_LAST => self.sp_regs.hle.read(p),
                 RI..=0x0470_001c => self.ri[((p - RI) / 4) as usize],
                 0x0430_0000 => self.mi_mode,
                 0x0430_0004 => 0x0202_0102,
                 0x0430_0008 => self.interrupts,
                 0x0430_000c => self.mask,
                 VI..=0x0440_0034 => self.video.regs[((p - VI) / 4) as usize],
-                AI_STATUS => 0, // No AI DMA in flight.
+                ai::BASE..=ai::LAST => self.audio.read(p),
                 PI..=0x0460_0030 => self.pi[((p - PI) / 4) as usize],
                 si::DRAM => self.serial.dram,
                 si::STATUS => u32::from(self.interrupts & si::MI_INTERRUPT != 0) << 12,
+                si::PIF..=si::PIF_LAST => self.serial.read_pif(p),
+                DD_ASIC_STATUS => u32::MAX, // No disk drive on the expansion bus.
                 _ => return Err(Fault::Unmapped(addr)),
             };
             out.copy_from_slice(&word.to_be_bytes());
@@ -149,7 +174,7 @@ impl<'a, S: Source> Bus<'a, S> {
         } else if N == 4 {
             let value = u32::from_be_bytes(data.as_slice().try_into().unwrap());
             match p {
-                sp::MEM_ADDR..=sp::SEMAPHORE | sp::PC => {
+                sp::MEM_ADDR..=sp::SEMAPHORE | sp::PC | rsp::DP_START..=rsp::DP_LAST => {
                     self.sp_regs
                         .write(p, value, &mut self.sp, self.ram, &mut self.interrupts)?;
                 }
@@ -182,7 +207,7 @@ impl<'a, S: Source> Bus<'a, S> {
                 }
                 0x0440_0010 => self.interrupts &= !8,
                 VI..=0x0440_0034 => self.video.regs[((p - VI) / 4) as usize] = value,
-                AI_STATUS => self.interrupts &= !(1 << 2),
+                ai::BASE..=ai::LAST => self.audio.write(p, value, &mut self.interrupts),
                 PI => self.pi[0] = value & 0xff_fffe,
                 0x0460_0004 => self.pi[1] = value & !1,
                 0x0460_000c => self.pi_dma((value & 0xff_ffff) + 1)?,
@@ -203,6 +228,7 @@ impl<'a, S: Source> Bus<'a, S> {
                     self.interrupts |= si::MI_INTERRUPT;
                 }
                 si::STATUS => self.interrupts &= !si::MI_INTERRUPT,
+                si::PIF..=si::PIF_LAST => self.serial.write_pif(p, value, &mut self.interrupts),
                 _ => return Err(Fault::Unmapped(addr)),
             }
         } else {

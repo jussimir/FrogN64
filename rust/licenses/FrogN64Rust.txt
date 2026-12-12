@@ -1,4 +1,4 @@
-FrogN64 Rust 0.2
+FrogN64 Rust 0.3
 Copyright (C) 2026 FrogN64 contributors
 SPDX-License-Identifier: GPL-2.0-or-later
 

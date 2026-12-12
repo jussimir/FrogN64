@@ -20,7 +20,7 @@ pub const BUILD: &str = match option_env!("FROGN64_BUILD") {
 };
 
 /// Microsecond timer. Subtractions wrap, so the PSP uptime does not affect a short run.
-fn now() -> u32 {
+pub(crate) fn now() -> u32 {
     // SAFETY: the syscall takes no arguments and returns a scalar.
     unsafe { sys::sceKernelGetSystemTimeLow() }
 }
@@ -57,7 +57,7 @@ struct Timing {
 
 fn test(screen: &mut Screen, mib: usize, log: &mut String) -> Result<Timing, String> {
     screen.page("Hardware test", "Please wait");
-    screen.frog(&format!("Testing {mib} MiB"), "IPL3 / COP1 / SP DMA / TLB");
+    screen.frog(&format!("Testing {mib} MiB"), "IPL3 / COP1 / TLB / RSP HLE");
     screen.present();
     let _ = writeln!(log, "\n[ram_{mib}_mib]");
     memory(log, "before");
@@ -83,6 +83,7 @@ fn test(screen: &mut Screen, mib: usize, log: &mut String) -> Result<Timing, Str
         );
         checks::probe(&guest)?;
         let _ = writeln!(log, "ipl3_pi_cop1_sp_tlb=PASS");
+        let _ = writeln!(log, "rsp_mix=PASS\nrsp_display_list=PASS\nsp_dp_irq=PASS");
     }
     let start = now();
     let rom = Rom::open(DEMO).map_err(|e| format!("Frog Pond.z64  {e:?}"))?;
@@ -175,7 +176,7 @@ pub fn run(screen: &mut Screen) {
     screen.text(
         18,
         67,
-        "IPL3 / PI    COP1    SP DMA    TLB    SI    VI",
+        "IPL3 / PI   COP1   SP DMA   TLB   RSP HLE   SI   VI",
         INFO,
         444,
     );

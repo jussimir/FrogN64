@@ -245,6 +245,16 @@ class RustSession(unittest.TestCase):
         self.controller.assert_not_called()
         self.shell.assert_not_called()
 
+    def test_hle_requires_all_rsp_checks_in_both_memory_sizes(self):
+        title = 'FrogN64 Rust 0.3.0'
+        keys = ('rsp_mix', 'rsp_display_list', 'sp_dp_irq')
+        data = report().replace(TITLE, title).replace(
+            'updates=', ''.join(f'{key}=PASS\n' for key in keys) + 'updates=')
+        self.assertEqual(link.validate_report(data.encode(), title, SOURCE)[0], 'PASS')
+        for key in keys:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                link.validate_report(data.replace(key, 'missing', 1).encode(), title, SOURCE)
+
     def test_manual_report_must_identify_packaged_version_and_build(self):
         path = self.root / 'frog-test.txt'
         path.write_text(report())

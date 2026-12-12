@@ -2,7 +2,7 @@
 
 ## Reescrita em Rust para PSP
 
-O [FrogN64 Rust 0.2.0](rust/README.md) mantém o visual do menu e inclui um autoteste e a demonstração interativa **Frog Pond**. A versão experimental ainda não roda jogos comerciais.
+O [FrogN64 Rust 0.3.0](rust/README.md) mantém o visual do menu e inclui um autoteste e a demonstração interativa **Frog Pond**. O novo núcleo processa tarefas de áudio e gráficos do RSP em HLE. A renderização 3D é experimental e a saída de áudio do PSP ainda está pendente. Acompanhe os [testes de GoldenEye 007](docs/GOLDENEYE-RUST.md).
 
 [![Frog Pond no PPSSPP](docs/images/rust/pond.png)](rust/README.md)
 

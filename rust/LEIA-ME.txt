@@ -1,8 +1,9 @@
-FrogN64 Rust 0.2.0 | Teste no PSP
+FrogN64 Rust 0.3.0 | Teste no PSP
 
 Use um PSP com suporte a homebrew. O pacote inclui dois programas originais
-de diagnóstico. Esta versão ainda não executa jogos comerciais, gráficos 3D
-ou áudio. Não é preciso copiar jogos, BIOS, SDKs ou plugins para o aparelho.
+de diagnóstico. O RSP em HLE já processa listas gráficas e gera amostras
+na memória emulada. Ainda não há som nos alto-falantes, e a emulação 3D
+é experimental. O autoteste funciona sem jogos, BIOS, SDKs ou plugins.
 
 Instalação
 1. Descompacte o ZIP no Mac. Se já existir a pasta FrogN64Rust no cartão,
@@ -39,5 +40,6 @@ Teste manual
 O atalho Frog Pond demo usa sempre Direct. O modo Cartridge IPL3 é opcional
 para outros homebrews que tenham código de inicialização no cartucho.
 O autoteste usa Tests/Hardware.z64 para conferir IPL3, PI, COP1, DMA do SP,
-TLB e o fim da memória de 4 ou 8 MiB. Esse arquivo não é um jogo e não
-precisa ser aberto pelo navegador.
+TLB e o fim da memória de 4 ou 8 MiB. Em cada tamanho de RAM, confira
+rsp_mix=PASS, rsp_display_list=PASS e sp_dp_irq=PASS no relatório. Não
+é preciso abrir o teste pelo navegador.

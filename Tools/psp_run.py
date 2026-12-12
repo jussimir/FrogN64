@@ -189,7 +189,11 @@ def validate_report(raw, title, source):
         if name not in sections:
             raise ValueError(f'Falta a seção {name}.')
         fields = sections[name]
-        for key, expected in {**RUST_CHECKS, f'ram_{mib}': 'PASS'}.items():
+        checks = {**RUST_CHECKS, f'ram_{mib}': 'PASS'}
+        # Existing 0.2 sessions predate the audio, graphics and IRQ probes.
+        if title != 'FrogN64 Rust 0.2.0':
+            checks.update(rsp_mix='PASS', rsp_display_list='PASS', sp_dp_irq='PASS')
+        for key, expected in checks.items():
             if fields.get(key) != expected:
                 raise ValueError(f'{name} precisa de {key}={expected}.')
         for key in ('pond_boot_us', 'cpu_us', 'video_us', 'wait_us', 'max_cpu_plus_video_us'):

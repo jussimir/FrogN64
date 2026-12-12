@@ -1,6 +1,5 @@
-//! CPU-visible signal processor registers. DMA completes synchronously.
-//! Clearing HALT requires a running RSP, which this interpreter does not supply.
-use crate::Fault;
+//! CPU-visible signal processor registers and synchronous DMA / HLE task submission.
+use crate::{Fault, rsp};
 
 pub(super) const MEM_ADDR: u32 = 0x0404_0000;
 const DRAM_ADDR: u32 = 0x0404_0004;
@@ -17,6 +16,7 @@ const DRAM_LIMIT: usize = 1 << 24;
 
 #[derive(Default)]
 pub(super) struct Registers {
+    pub hle: rsp::Processor,
     // Address writes stage a transfer. Reads expose the last completed one.
     pending_sp: usize,
     pending_ram: usize,
@@ -34,7 +34,7 @@ impl Registers {
             MEM_ADDR => self.end_sp,
             DRAM_ADDR => self.end_ram,
             RD_LEN | WR_LEN => self.remaining,
-            STATUS => self.flags | 1, // HALT
+            STATUS => self.flags | u32::from(!self.hle.waiting()),
             DMA_FULL | DMA_BUSY => 0,
             SEMAPHORE => u32::from(core::mem::replace(&mut self.semaphore, true)),
             PC => self.pc,
@@ -54,9 +54,15 @@ impl Registers {
             MEM_ADDR => self.pending_sp = (value & 0x1ff8) as usize,
             DRAM_ADDR => self.pending_ram = (value & 0x00ff_fff8) as usize,
             RD_LEN | WR_LEN => self.dma(addr == RD_LEN, value, memory, ram),
+            rsp::DP_START..=rsp::DP_LAST => {
+                self.hle.write(addr, value, memory, ram, interrupts)?;
+                if self.hle.ready() {
+                    self.submit(memory, ram, interrupts)?;
+                }
+            }
             STATUS => {
-                if value & 3 == 1 {
-                    return Err(Fault::RspStart(self.pc));
+                if value & 4 != 0 {
+                    self.flags &= !2; // CLR_BROKE
                 }
                 // Command pairs encode clear, set, or no change when both match.
                 command(interrupts, 0, value >> 3);
@@ -64,11 +70,34 @@ impl Registers {
                 for i in 0..10 {
                     command(&mut self.flags, 5 + i, value >> (5 + 2 * i));
                 }
+                match value & 3 {
+                    1 => self.submit(memory, ram, interrupts)?,
+                    2 => self.hle.halt(),
+                    _ => {}
+                }
             }
             DMA_FULL | DMA_BUSY => {} // Read only.
             SEMAPHORE => self.semaphore = false,
             PC => self.pc = value & 0xffc,
             _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn submit(
+        &mut self,
+        memory: &mut [u8; 8192],
+        ram: &mut [u8],
+        interrupts: &mut u32,
+    ) -> Result<(), Fault> {
+        if self
+            .hle
+            .start(self.pc, &mut memory[..BANK], ram, interrupts)?
+        {
+            self.flags |= 0x202; // SIG2 (TASKDONE) and BROKE. HALT is implicit.
+            if self.flags & 0x40 != 0 {
+                *interrupts |= 1;
+            }
         }
         Ok(())
     }

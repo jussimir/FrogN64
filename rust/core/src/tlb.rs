@@ -22,8 +22,14 @@ pub(crate) struct Tlb {
     index: u32,
     wired: u32,
     random_reset: u64,
+    context: u64,
+    xcontext: u64,
+    bad_vaddr: u64,
     pub error_level: bool,
 }
+
+const CONTEXT_BASE: u64 = !0x7f_ffff;
+const XCONTEXT_BASE: u64 = !0x1_ffff_ffff;
 
 impl Tlb {
     // Evaluate Random only on a CP0 read or TLBWR. In this interpreter the
@@ -38,9 +44,12 @@ impl Tlb {
             0 => self.index as i32 as u64,
             1 => u64::from(self.random(retired)),
             2 | 3 => u64::from(self.staging.lo[rd - 2]),
+            4 => self.context,
             5 => u64::from(self.staging.mask),
             6 => u64::from(self.wired),
+            8 => self.bad_vaddr,
             10 => self.staging.hi,
+            20 => self.xcontext,
             _ => unreachable!(),
         }
     }
@@ -50,14 +59,36 @@ impl Tlb {
             0 => self.index = value as u32 & 0x8000_003f,
             1 => {} // Random is read-only.
             2 | 3 => self.staging.lo[rd - 2] = value as u32 & 0x03ff_ffff,
+            4 => self.context = (value & CONTEXT_BASE) | (self.context & !CONTEXT_BASE),
             5 => self.staging.mask = value as u32 & 0x01ff_e000,
             6 => {
                 self.wired = value as u32 & 63;
                 self.random_reset = retired.wrapping_add(1);
             }
+            8 => {} // BadVAddr is read-only.
             10 => self.staging.hi = value & ENTRY_HI,
+            20 => self.xcontext = (value & XCONTEXT_BASE) | (self.xcontext & !XCONTEXT_BASE),
             _ => unreachable!(),
         }
+    }
+
+    fn tag(&self, addr: u32) -> u64 {
+        (addr as i32 as u64 & ENTRY_HI & !0xff) | (self.staging.hi & 0xff)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.iter().all(Option::is_none)
+    }
+
+    // VR4300 manual 6.4.8. Both context registers address pairs of PTEs.
+    // Keep the guest's page table bases and current ASID across the fault.
+    pub fn record_fault(&mut self, addr: u32) {
+        self.bad_vaddr = addr as i32 as u64;
+        self.staging.hi = self.tag(addr);
+        let vpn = self.bad_vaddr >> 9;
+        self.context = (self.context & CONTEXT_BASE) | (vpn & 0x007f_fff0);
+        self.xcontext =
+            (self.xcontext & XCONTEXT_BASE) | ((self.bad_vaddr >> 62) << 31) | (vpn & 0x7fff_fff0);
     }
 
     fn lookup(&self, hi: u64) -> Option<usize> {
@@ -106,14 +137,7 @@ impl Tlb {
         if self.error_level && addr < 0x8000_0000 {
             return Ok(addr);
         }
-        let hi = (addr as i32 as u64 & ENTRY_HI & !0xff) | (self.staging.hi & 0xff);
-        let Some(index) = self.lookup(hi) else {
-            return Err(if self.entries.iter().all(Option::is_none) {
-                Fault::Unmapped(addr)
-            } else {
-                Fault::TlbMiss(addr)
-            });
-        };
+        let index = self.lookup(self.tag(addr)).ok_or(Fault::TlbMiss(addr))?;
         let entry = self.entries[index].as_ref().unwrap();
         let size = (entry.mask >> 1) + 0x1000;
         let low = entry.lo[usize::from(addr & size != 0)];

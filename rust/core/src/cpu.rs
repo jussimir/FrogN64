@@ -9,6 +9,7 @@ pub struct Cpu {
     next: u32,
     delay: bool,
     retired: u64,
+    idle: u64,
     cp0: [u32; 32],
     fpu: Fpu,
     reservation: Option<u32>,
@@ -36,6 +37,7 @@ impl Cpu {
             next: entry + 4,
             delay: false,
             retired: 0,
+            idle: 0,
             cp0,
             fpu: Fpu::default(),
             reservation: None,
@@ -63,6 +65,48 @@ impl Cpu {
         self.retired
     }
 
+    /// Instructions accounted for in whole iterations of a side-effect-free spin.
+    pub fn idle_instructions(&self) -> u64 {
+        self.idle
+    }
+
+    pub(crate) fn advance_idle<S: Source>(&mut self, bus: &mut Bus<'_, S>, budget: u32) -> u32 {
+        let (branch, slot) = if self.delay {
+            (self.next, self.pc)
+        } else {
+            (self.pc, self.next)
+        };
+        if slot != branch.wrapping_add(4) || !bus.is_idle_pair(branch) {
+            return 0;
+        }
+        let cause = (self.cp0[13] & !0x400) | (u32::from(bus.irq()) << 10);
+        let status = self.cp0[12];
+        if status & 7 == 1 && status & cause & 0xff00 != 0 {
+            return 0;
+        }
+        // A whole pair leaves PC and the delay-slot state unchanged. Stop at
+        // the next AI burst or scanline. Leave Compare to the scalar path so
+        // that even an interrupt in the slot sees the original branch EPC.
+        let mut pairs = budget
+            .min(bus.video.until_scanline())
+            .min(bus.audio.until_burst())
+            / 2;
+        let until_compare = self.cp0[11].wrapping_sub(self.cp0[9]);
+        if until_compare != 0 {
+            pairs = pairs.min(until_compare - 1);
+        }
+        if pairs == 0 {
+            return 0;
+        }
+        let steps = pairs * 2;
+        self.cp0[13] = cause;
+        self.cp0[9] = self.cp0[9].wrapping_add(pairs);
+        self.retired = self.retired.wrapping_add(u64::from(steps));
+        self.idle = self.idle.wrapping_add(u64::from(steps));
+        bus.advance(steps);
+        steps
+    }
+
     // External MI interrupts use IP2, the Count/Compare timer uses IP7.
     // Preserve a branch and its slot as a unit when resuming via ERET.
     #[inline]
@@ -76,6 +120,10 @@ impl Cpu {
     }
 
     fn enter_exception(&mut self, cause: u32) {
+        self.enter_exception_at(cause, 0x180);
+    }
+
+    fn enter_exception_at(&mut self, cause: u32, offset: u32) {
         let status = self.cp0[12];
         // Nested exceptions leave the original EPC and branch-delay bit intact.
         if status & 2 == 0 {
@@ -88,19 +136,62 @@ impl Cpu {
         }
         self.cp0[13] = (self.cp0[13] & 0x8000_ff00) | cause;
         self.cp0[12] |= 2;
-        self.pc = if status & (1 << 22) != 0 {
-            0xbfc0_0380
+        let base = if status & (1 << 22) != 0 {
+            0xbfc0_0200
         } else {
-            0x8000_0180
+            0x8000_0000
         };
+        self.pc = base + offset;
         self.next = self.pc + 4;
         self.delay = false;
         self.reservation = None;
     }
 
+    #[cold]
+    fn handle_fault<S: Source>(
+        &mut self,
+        bus: &mut Bus<'_, S>,
+        fault: Fault,
+        store: bool,
+    ) -> Result<(), Fault> {
+        let access_code = if store { 3 } else { 2 }; // TLBS / TLBL (including fetch)
+        let (addr, code, refill) = match fault {
+            Fault::TlbMiss(addr) => (addr, access_code, self.cp0[12] & 2 == 0),
+            Fault::TlbInvalid(addr) => (addr, access_code, false),
+            Fault::TlbModified(addr) => (addr, 1, false),
+            _ => return Err(fault),
+        };
+        // Only a first-level miss uses the 32-bit refill vector. With no
+        // handler in the RAM vector slot, retain the original diagnostic
+        // instead of executing empty RAM and falling into unrelated code.
+        let offset = if refill { 0 } else { 0x180 };
+        if self.cp0[12] & (1 << 22) == 0 && bus.ram[offset..offset + 0x80].iter().all(|&b| b == 0) {
+            return Err(if bus.tlb.is_empty() {
+                Fault::Unmapped(addr)
+            } else {
+                fault
+            });
+        }
+        bus.tlb.record_fault(addr);
+        self.enter_exception_at(code << 2, offset as u32);
+        Ok(())
+    }
+
+    #[inline]
     pub(crate) fn step<S: Source>(&mut self, bus: &mut Bus<'_, S>) -> Result<(), Fault> {
         self.check_interrupt(bus.irq());
-        let ins = u32::from_be_bytes(bus.read(self.pc)?);
+        let ins = match bus.read(self.pc) {
+            Ok(bytes) => u32::from_be_bytes(bytes),
+            Err(fault) => return self.handle_fault(bus, fault, false),
+        };
+        if let Err(fault) = self.execute(bus, ins) {
+            let store = matches!(ins >> 26, 40..=46 | 56 | 57 | 60 | 61 | 63);
+            return self.handle_fault(bus, fault, store);
+        }
+        Ok(())
+    }
+
+    fn execute<S: Source>(&mut self, bus: &mut Bus<'_, S>, ins: u32) -> Result<(), Fault> {
         let op = ins >> 26;
         let rs = (ins >> 21 & 31) as usize;
         let rt = (ins >> 16 & 31) as usize;
@@ -232,11 +323,11 @@ impl Cpu {
             14 => self.regs[rt] = a ^ imm,
             15 => self.regs[rt] = sx((imm as u32) << 16),
             16 => match rs {
-                0 | 1 if matches!(rd, 0..=3 | 5 | 6 | 10) => {
+                0 | 1 if matches!(rd, 0..=6 | 8 | 10 | 20) => {
                     let val = bus.tlb.read_register(rd, self.retired);
                     self.regs[rt] = if rs == 0 { sx(val as u32) } else { val };
                 }
-                4 | 5 if matches!(rd, 0..=3 | 5 | 6 | 10) => {
+                4 | 5 if matches!(rd, 0..=6 | 8 | 10 | 20) => {
                     let val = if rs == 4 { sx(b as u32) } else { b };
                     bus.tlb.write_register(rd, val, self.retired);
                 }
@@ -383,7 +474,7 @@ impl Cpu {
         self.next = next;
         self.delay = delay;
         self.regs[0] = 0;
-        bus.tick();
+        bus.advance(1);
         self.retired = self.retired.wrapping_add(1);
         if self.retired & 1 == 0 {
             self.cp0[9] = self.cp0[9].wrapping_add(1);

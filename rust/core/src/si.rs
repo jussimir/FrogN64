@@ -1,4 +1,4 @@
-//! Synchronous 64-byte SI DMA. Port 1 has a standard pad without an accessory.
+//! Synchronous SI transfers and PIF RAM. Port 1 has a pad without an accessory.
 use crate::Fault;
 
 pub(crate) const DRAM: u32 = 0x0480_0000;
@@ -6,8 +6,13 @@ pub(crate) const READ: u32 = 0x0480_0004;
 pub(crate) const WRITE: u32 = 0x0480_0010;
 pub(crate) const STATUS: u32 = 0x0480_0018;
 pub(crate) const MI_INTERRUPT: u32 = 1 << 1;
-const PIF: u32 = 0x1fc0_07c0;
+pub(crate) const PIF: u32 = 0x1fc0_07c0;
+pub(crate) const PIF_LAST: u32 = PIF + 60;
 const CONTROL: usize = 63;
+const FORMAT: u8 = 0x01;
+const BOOT_DONE: u8 = 0x08;
+const BOOT_REQUESTS: u8 = 0x30;
+const BOOT_REPLY: u8 = 0x80;
 const NO_RESPONSE: u8 = 0x80;
 const ERROR: u8 = 0x40;
 
@@ -36,6 +41,37 @@ impl Serial {
         }
     }
 
+    // The bus checks word alignment and limits these accesses to PIF RAM.
+    // Direct reads inspect the same buffer used by SI without polling pads.
+    pub fn read_pif(&self, address: u32) -> u32 {
+        let start = (address - PIF) as usize;
+        u32::from_be_bytes(self.data[start..start + 4].try_into().unwrap())
+    }
+
+    pub fn write_pif(&mut self, address: u32, value: u32, interrupts: &mut u32) {
+        let start = (address - PIF) as usize;
+        self.data[start..start + 4].copy_from_slice(&value.to_be_bytes());
+        if address == PIF_LAST {
+            self.control();
+        }
+        // Like a 64-byte DMA, a PIF word write finishes synchronously here.
+        *interrupts |= MI_INTERRUPT;
+    }
+
+    // Shared by Wr4B and Wr64B. Approximate the boot handshake without PIF
+    // firmware, following Mupen64Plus 2.6.0 process_pif_ram (device/pif/pif.c).
+    fn control(&mut self) {
+        let flags = self.data[CONTROL];
+        if flags & FORMAT != 0 {
+            self.configure();
+        }
+        self.data[CONTROL] = if flags & BOOT_REQUESTS != 0 {
+            BOOT_REPLY
+        } else {
+            flags & !(FORMAT | BOOT_DONE)
+        };
+    }
+
     pub fn dma(&mut self, register: u32, pif: u32, ram: &mut [u8]) -> Result<(), Fault> {
         if pif & 0x1fff_ffff != PIF {
             return Err(Fault::Unmapped(pif));
@@ -46,10 +82,7 @@ impl Serial {
             .ok_or(Fault::Unmapped(self.dram))?;
         if register == WRITE {
             self.data.copy_from_slice(block);
-            if self.data[CONTROL] & 1 != 0 {
-                self.configure();
-                self.data[CONTROL] &= !1;
-            }
+            self.control();
         } else {
             self.poll();
             block.copy_from_slice(&self.data);

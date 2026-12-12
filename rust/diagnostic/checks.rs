@@ -9,7 +9,7 @@ pub const RIGHT: u32 = 0x5ad9_4ec8;
 
 pub fn probe<S: Source>(guest: &Machine<'_, S>) -> Result<(), &'static str> {
     let r = guest.cpu().registers();
-    if r[23] != 0xf064 || !matches!(guest.cpu().pc(), 0x8000_04cc | 0x8000_04d0) {
+    if r[23] != 0xf064 || !matches!(guest.cpu().pc(), 0x8000_0550 | 0x8000_0554) {
         return Err("IPL3 / PI / branch");
     }
     if r[16] != 0x4040_0000 || r[17] != 0x4022_0000_0000_0000 {
@@ -23,6 +23,31 @@ pub fn probe<S: Source>(guest: &Machine<'_, S>) -> Result<(), &'static str> {
     }
     if r[22] != r[18] {
         return Err("TLB translated read");
+    }
+    let stats = guest.rsp_stats();
+    if stats.audio_tasks != 1
+        || stats.audio_commands != 5
+        || !guest.ram()[0xe00..0xe20]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pair| pair == &[2, 0, 0xfe, 0])
+    {
+        return Err("RSP audio mix");
+    }
+    if stats.graphics_tasks != 1
+        || stats.dp_syncs != 1
+        || !guest.ram()[0xf00..0xf18]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .all(|px| px == &[0xf8, 1])
+        || guest.ram()[0xf18] != 0
+    {
+        return Err("RSP display list");
+    }
+    if r[24..28] != [0x243, 1, 0x243, 0x21] || r[14..16] != [0x20, 0] {
+        return Err("SP / DP interrupt");
     }
     Ok(())
 }

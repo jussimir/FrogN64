@@ -60,6 +60,25 @@ fn header_boot_code_dmem_and_subword_reads_agree_in_all_formats() {
 }
 
 #[test]
+fn disk_presence_probe_uses_the_physical_address_only() {
+    let rom = image(
+        &[
+            0x3c01_a500,
+            0x8c22_0508, // uncached DD status
+            0x3c01_8500,
+            0x8c23_0508, // same register through KSEG0
+            0x8c24_050c, // unimplemented neighbor must still fault
+        ],
+        Format::Z64,
+    );
+    let mut ram = vec![0; RAM_SIZE];
+    let mut m = Machine::boot(rom.as_slice(), &mut ram).unwrap();
+    assert_eq!(m.run(5).unwrap_err().fault, Fault::Unmapped(0x8500_050c));
+    assert_eq!(&m.cpu().registers()[2..4], &[u64::MAX; 2]);
+    assert_eq!(m.vi_fields(), 0);
+}
+
+#[test]
 fn direct_boot_initializes_guest_memory_tv_and_uncached_entry() {
     let mut ram = vec![0xaa; EXPANDED_RAM_SIZE];
     for (country, tv) in [(b'E', 1u32), (b'P', 0), (b'B', 2)] {

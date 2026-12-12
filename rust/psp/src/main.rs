@@ -3,6 +3,7 @@
 #![no_std]
 extern crate alloc;
 
+mod benchmark;
 mod hardware;
 mod screen;
 mod storage;
@@ -13,7 +14,7 @@ use psp::{input::Controller, sys::CtrlButtons as Key};
 use screen::*;
 use storage::{Browser, DEMO, Rom};
 
-psp::module!("FrogN64 Rust", 0, 2);
+psp::module!("FrogN64 Rust", 0, 3);
 
 const MENU: [&str; 6] = [
     "Load game",
@@ -214,7 +215,7 @@ impl App {
                     Page::Home => {
                         s.page("Main menu", "X Select  L Load game  R Hardware test");
                         choices(s, &MENU, index);
-                        s.frog("Nintendo 64 on PSP", "Rust core  0.2");
+                        s.frog("Nintendo 64 on PSP", "Rust core  0.3");
                     }
                     Page::Browser => draw_browser(s, &self.browser),
                     Page::Recent => {
@@ -271,12 +272,12 @@ impl App {
                     }
                     Page::About => {
                         s.page("About FrogN64", "X / O Back");
-                        s.text(18, 48, "FrogN64 Rust  0.2", SELECTED, 440);
+                        s.text(18, 48, "FrogN64 Rust  0.3", SELECTED, 440);
                         for (i, line) in [
                             "Experimental VR4300 interpreter for PSP.",
                             "Direct boot, IPL3 and software framebuffers.",
                             "Use the D-pad in Frog Pond. SELECT pauses.",
-                            "No 3D rendering, audio or save states yet.",
+                            "RSP HLE, software graphics, no audio output.",
                             "Menu adapted from FrogGBA by Prosty and contributors.",
                             "GPL v2 or later. See licenses in the application folder.",
                         ]
@@ -455,10 +456,12 @@ impl App {
                 .map_err(|e| format!("Cartridge error  {e:X?}"))?;
             self.pad.leave_menu();
             let mut first_frame = true;
+            let mut presented = None;
             let mut wait_ticks = 0;
             loop {
                 self.pad.poll();
                 if self.pad.hit(Key::SELECT) {
+                    presented = None;
                     match self.pause(name(path)) {
                         0 => self.pad.leave_menu(),
                         1 => continue 'restart,
@@ -468,8 +471,19 @@ impl App {
                 self.pad.sample(&mut machine);
                 // Yield to the pad and display if synchronous cartridge I/O runs long.
                 let start = psp::time::Instant::now();
-                for _ in 0..BUDGET / 512 {
-                    machine.run(512).map_err(|e| {
+                let idle = machine.cpu().idle_instructions();
+                let mut steps = 0;
+                let mut chunk = 512;
+                // Idle iterations cost very little. Let them run up to one
+                // nominal NTSC field without consuming the normal work budget.
+                while steps < 1_562_500 {
+                    let active = steps - (machine.cpu().idle_instructions() - idle) as u32;
+                    if active >= BUDGET {
+                        break;
+                    }
+                    chunk = chunk.min(BUDGET - active).min(1_562_500 - steps);
+                    let before = machine.cpu().idle_instructions();
+                    machine.run(chunk).map_err(|e| {
                         format!(
                             "PC {:08X}   {:X?}{}",
                             e.pc,
@@ -477,11 +491,27 @@ impl App {
                             if e.delay_slot { "   delay slot" } else { "" }
                         )
                     })?;
+                    steps += chunk;
+                    chunk = if machine.cpu().idle_instructions() - before == u64::from(chunk) {
+                        8192
+                    } else {
+                        512
+                    };
                     if start.elapsed().as_micros() >= 16_000 {
                         break;
                     }
                 }
                 if let Some(frame) = machine.frame() {
+                    // During long HLE frames the PSP polls its pad many times
+                    // before either the DP or the VI produces a new image.
+                    // Keep polling but avoid copying the same buffer each time.
+                    // CPU-only framebuffers (Frog Pond) have no RSP signal.
+                    let graphics = machine.rsp_stats().graphics_tasks;
+                    let stamp = (graphics, machine.vi_fields());
+                    if graphics != 0 && presented == Some(stamp) {
+                        continue;
+                    }
+                    presented = Some(stamp);
                     if first_frame {
                         storage::remember(&mut self.recent, path);
                         first_frame = false;
@@ -490,6 +520,7 @@ impl App {
                     self.screen.present();
                     wait_ticks = 0;
                 } else {
+                    presented = None;
                     wait_ticks += 1;
                     if wait_ticks < 15 {
                         continue;
@@ -525,6 +556,12 @@ impl App {
 
 fn psp_main() {
     let _ = psp::callback::setup_exit_callback();
+    if benchmark::requested() {
+        benchmark::run();
+        // SAFETY: the probe has dropped its guest and closed the report.
+        unsafe { psp::sys::sceKernelExitGame() };
+        return;
+    }
     psp::input::enable_analog();
     match Screen::new() {
         Ok(screen) => App {

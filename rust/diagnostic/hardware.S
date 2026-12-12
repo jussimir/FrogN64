@@ -18,7 +18,7 @@ sw    $t1,0($t0)
 lui   $t2,0x1000
 ori   $t2,$t2,0x1000
 sw    $t2,4($t0)
-ori   $t3,$zero,511
+ori   $t3,$zero,2559
 sw    $t3,12($t0)
 1: lw $t3,16($t0)
 andi  $t3,$t3,3
@@ -85,6 +85,69 @@ nop
 nop
 nop
 ld    $s6,0x100($zero)
+# Submit two synthetic libultra tasks over the normal SP DMA path. The
+# descriptors contain identification data for HLE, no Nintendo microcode.
+lui   $t0,0xa404
+lui   $t1,0xa430
+ori   $t2,$zero,0xfc0
+ori   $t3,$zero,0x600
+ori   $t4,$zero,63
+ori   $t5,$zero,0x210d
+sw    $t2,0($t0)
+sw    $t3,4($t0)
+sw    $t4,8($t0)
+sw    $t5,16($t0)
+lw    $t8,16($t0)
+lw    $t9,8($t1)
+andi  $t9,$t9,0x21
+ori   $t3,$zero,0x640
+sw    $t2,0($t0)
+sw    $t3,4($t0)
+sw    $t4,8($t0)
+sw    $t5,16($t0)
+lw    $k0,16($t0)
+lw    $k1,8($t1)
+andi  $k1,$k1,0x21
+# Acknowledge both interrupts independently.
+ori   $t2,$zero,8
+sw    $t2,16($t0)
+lw    $t6,8($t1)
+andi  $t6,$t6,0x21
+ori   $t2,$zero,0x800
+sw    $t2,0($t1)
+lw    $t7,8($t1)
+andi  $t7,$t7,0x21
+.org 0x1150
 4: b 4b
 nop
 .org 0x1200
+.word 2,0,0x700,8, 0x700,8,0x800,0x300
+.word 0,0,0,0, 0xc00,40,0,0
+.word 1,0,0x700,8, 0x700,8,0xb00,0x40
+.word 0,0,0,0, 0xc80,48,0,0
+.org 0x1400
+.word 1
+.org 0x1428
+.word 0x1e24138c,0,0xf0000f00
+.org 0x1700
+.ascii "FrogN64 Fast3D diagnostic"
+.org 0x1800
+# Load sixteen signed samples, mix into a clear buffer at half volume, save.
+.word 0x08000000,0x00400020
+.word 0x04000000,0x00000d00
+.word 0x02000040,0x00000020
+.word 0x0c004000,0x00000040
+.word 0x06000000,0x00000e00
+.org 0x1880
+# Fill a 4 x 3 RGBA5551 target with red, sync the DP and end the list.
+.word 0xff100003,0x00000f00
+.word 0xef300000,0x00000000
+.word 0xf7000000,0xf801f801
+.word 0xf600c008,0
+.word 0xe9000000,0
+.word 0xb8000000,0
+.org 0x1900
+.rept 8
+.word 0x0400fc00
+.endr
+.org 0x1a00

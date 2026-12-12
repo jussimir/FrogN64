@@ -82,6 +82,7 @@ impl<'a, S: Source> Machine<'a, S> {
         };
         let size = ram.len() as u32;
         let mut bus = Bus::new(ram, cart)?;
+        bus.audio.set_tv(tv);
         let ipl3 = &bus.dmem()[0x40..PAYLOAD as usize];
         let ipl3_crc32 = crc32(ipl3);
         let cic = Cic::identify(ipl3_crc32);

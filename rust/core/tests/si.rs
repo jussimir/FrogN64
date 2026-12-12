@@ -37,6 +37,108 @@ fn exchange(packet: &[u8]) -> [u8; 64] {
 }
 
 #[test]
+fn boot_word_consumes_control_and_signals_si_until_ack() {
+    let code = [
+        0x3c0c_bfc0, // t4 = uncached PIF base
+        0x8d8d_07fc, // read the final word before setting the boot flag
+        0x35ad_0008,
+        0xad8d_07fc,
+        0x8d8e_07fc,
+        0x8d0f_0018, // SI_STATUS
+        0x8d70_0008, // MI_INTR
+        ACK,
+        0x8d91_07fc, // another read should leave SI clear
+        0x8d12_0018,
+        0x8d73_0008,
+    ];
+    let rom = image(&code, &[]);
+    let mut ram = vec![0; RAM_SIZE];
+    let mut machine = Machine::boot(&rom[..], &mut ram).unwrap();
+    machine.run((SETUP.len() + code.len()) as u32).unwrap();
+    assert_eq!(
+        &machine.cpu().registers()[13..20],
+        &[8, 0, 0x1000, 2, 0, 0, 0]
+    );
+}
+
+#[test]
+fn boot_commands_share_the_last_big_endian_word_with_si_dma() {
+    for (flags, reply) in [(8, 0), (0x10, 0x80), (0x20, 0x80), (0x30, 0x80)] {
+        let code = [
+            WRITE[0],
+            WRITE[1],
+            0x3c0c_9fc0, // read the DMA result through KSEG0
+            0x8d8d_07fc,
+            0x3c0c_bfc0, // send the same command through KSEG1
+            0x3c0e_4567,
+            0x35ce_8900 | u32::from(flags),
+            0xad8e_07fc,
+            READ[0],
+            READ[1],
+        ];
+        let mut rom = image(&code, &[]);
+        rom[PACKET + 60..PACKET + 64].copy_from_slice(&[0x12, 0x34, 0x56, flags]);
+        let mut ram = vec![0; RAM_SIZE];
+        let mut machine = Machine::boot(&rom[..], &mut ram).unwrap();
+        machine.run((SETUP.len() + code.len()) as u32).unwrap();
+        assert_eq!(
+            machine.cpu().registers()[13],
+            0x1234_5600 | u64::from(reply)
+        );
+        assert_eq!(
+            &machine.ram()[BUFFER + 60..BUFFER + 64],
+            &[0x45, 0x67, 0x89, reply]
+        );
+    }
+}
+
+#[test]
+fn format_by_word_only_polls_the_pad_on_dma_read() {
+    let code = [
+        0x3c0c_bfc0,
+        0x3c0d_ff01,
+        0x35ad_0401,
+        0xad8d_07c0, // dummy, tx=1, rx=4, command=1
+        0x8d10_0018, // even a data word completes an SI write
+        0x3c0d_fe00,
+        0xad8d_07c8, // terminator
+        0x340d_0001,
+        0xad8d_07fc, // configure
+        0x8d91_07fc,
+        0x8d92_07c4, // before poll
+        READ[0],
+        READ[1],
+        0x8d93_07c4, // after poll
+    ];
+    let rom = image(&code, &[]);
+    let mut ram = vec![0; RAM_SIZE];
+    let mut machine = Machine::boot(&rom[..], &mut ram).unwrap();
+    machine.set_controller(0x1234, -2, 12);
+    machine.run((SETUP.len() + code.len()) as u32).unwrap();
+    assert_eq!(
+        &machine.cpu().registers()[16..20],
+        &[0x1000, 0, 0, 0x1234_fe0c]
+    );
+    assert_eq!(
+        &machine.ram()[BUFFER..BUFFER + 9],
+        &[0xff, 1, 4, 1, 0x12, 0x34, 0xfe, 12, 0xfe]
+    );
+}
+
+#[test]
+fn pif_ram_does_not_alias_firmware_or_the_next_word() {
+    for offset in [0x7bc, 0x800] {
+        for access in [0x8d8d_0000, 0xad8d_0000] {
+            let rom = image(&[0x3c0c_bfc0, access | offset], &[]);
+            let mut ram = vec![0; RAM_SIZE];
+            let mut machine = Machine::boot(&rom[..], &mut ram).unwrap();
+            let stop = machine.run(SETUP.len() as u32 + 2).unwrap_err();
+            assert_eq!(stop.fault, Fault::Unmapped(0xbfc0_0000 | offset));
+        }
+    }
+}
+
+#[test]
 fn read_samples_each_dma_and_preserves_signed_axes() {
     let rom = image(&[WRITE, READ, READ].concat(), &POLL);
     let mut ram = vec![0; RAM_SIZE];
